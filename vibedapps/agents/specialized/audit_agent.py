@@ -2,9 +2,8 @@ import json
 import re
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, HTTPException
-
 from vibedapps.agents.base_agent import AgentConfig, BaseAgent
+from vibedapps.errors.exceptions import ValidationError
 from vibedapps.llm.openai_service import OpenAIService
 from vibedapps.memory.memory_store import InMemoryStore, MemoryStore
 
@@ -37,9 +36,6 @@ class SmartContractAuditAgent(BaseAgent):
 
         super().__init__(config, memory_store or InMemoryStore(), llm_service)
 
-        # Register specialized endpoints
-        self._register_specialized_endpoints()
-
         # Common vulnerability patterns to check
         self.vulnerability_patterns = {
             "reentrancy": r"(\.\s*transfer\s*\(|\.\s*send\s*\(|\.call\s*\{.*\}\s*\()",
@@ -49,39 +45,20 @@ class SmartContractAuditAgent(BaseAgent):
             "delegatecall": r"delegatecall",
             "assembly": r"assembly",
             "selfdestruct": r"selfdestruct|suicide",
-            "timestamp_dependence": r"block\.timestamp|now",
+            # \b so "now" doesn't match inside words like "known"/"snapshot"
+            "timestamp_dependence": r"block\.timestamp|\bnow\b",
             "weak_randomness": r"blockhash|block\.difficulty",
-            "unsafe_math": r"(\+|-|\*|\/(?!\/)|%)",
+            # Bare arithmetic is only overflow-prone pre-0.8 or inside an
+            # unchecked block; matching every +,-,*,/ flagged every contract.
+            "unsafe_math": r"unchecked\s*\{",
         }
-
-    def _register_specialized_endpoints(self):
-        """Register specialized endpoints for this agent."""
-        router = APIRouter()
-
-        @router.post("/audit")
-        async def audit_contract(contract_code: str):
-            """Audit a smart contract for security vulnerabilities."""
-            return await self.specialized_capability(contract_code=contract_code)
-
-        @router.post("/gas-optimization")
-        async def gas_optimization(contract_code: str):
-            """Analyze a smart contract for gas optimization opportunities."""
-            return await self.optimize_gas(contract_code)
-
-        @router.post("/compliance")
-        async def check_compliance(contract_code: str, standard: str = "ERC20"):
-            """Check compliance with a standard (ERC20, ERC721, etc.)."""
-            return await self.check_compliance(contract_code, standard)
-
-        # Add the router to the app
-        self.app.include_router(router, prefix="/api/audit")
 
     async def specialized_capability(self, **kwargs) -> Any:
         """Audit a smart contract for security vulnerabilities."""
         contract_code = kwargs.get("contract_code", "")
 
         if not contract_code:
-            raise HTTPException(status_code=400, detail="No contract code provided")
+            raise ValidationError("No contract code provided")
 
         # Initial static analysis
         static_analysis = self._perform_static_analysis(contract_code)
@@ -111,7 +88,7 @@ class SmartContractAuditAgent(BaseAgent):
     async def optimize_gas(self, contract_code: str) -> Dict[str, Any]:
         """Analyze a smart contract for gas optimization opportunities."""
         if not contract_code:
-            raise HTTPException(status_code=400, detail="No contract code provided")
+            raise ValidationError("No contract code provided")
 
         # Extract contract name
         contract_name = self._extract_contract_name(contract_code) or "Unknown"
@@ -155,7 +132,7 @@ class SmartContractAuditAgent(BaseAgent):
     async def check_compliance(self, contract_code: str, standard: str) -> Dict[str, Any]:
         """Check compliance with a standard (ERC20, ERC721, etc.)."""
         if not contract_code:
-            raise HTTPException(status_code=400, detail="No contract code provided")
+            raise ValidationError("No contract code provided")
 
         # Extract contract name
         contract_name = self._extract_contract_name(contract_code) or "Unknown"
@@ -200,7 +177,7 @@ class SmartContractAuditAgent(BaseAgent):
         }
 
         if standard not in interfaces:
-            raise HTTPException(status_code=400, detail=f"Unknown standard: {standard}")
+            raise ValidationError(f"Unknown standard: {standard}")
 
         # Compliance check prompt
         compliance_prompt = (

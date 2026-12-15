@@ -1,8 +1,6 @@
 import uvicorn
-from fastapi import FastAPI, Depends, HTTPException, status
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from typing import List, Dict, Any, Optional
-import os
 from dotenv import load_dotenv
 
 # Load modules
@@ -36,9 +34,9 @@ app.include_router(network.router, prefix="/api/network", tags=["network"])
 async def health_check():
     """Health check endpoint"""
     from app.core.blockchain import get_web3
-    
+
     w3 = get_web3()
-    
+
     return {
         "status": "healthy",
         "blockchain": {

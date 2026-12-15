@@ -261,7 +261,7 @@ class DAppGenerationContext(BaseModel):
         Get configuration needed for integrating all components.
         This is used by IntegrationAgent to tie everything together.
         """
-        primary_contract = self.get_primary_contract()
+        self.get_primary_contract()
 
         config = {
             "project": {
@@ -326,7 +326,7 @@ class DAppGenerationContext(BaseModel):
 
     def is_ready_for_backend(self) -> bool:
         """Check if context has minimum data needed for backend generation"""
-        return len(self.contracts) > 0 and self.contracts[0].abi
+        return len(self.contracts) > 0 and bool(self.contracts[0].abi)
 
     def is_ready_for_frontend(self) -> bool:
         """Check if context has minimum data needed for frontend generation"""

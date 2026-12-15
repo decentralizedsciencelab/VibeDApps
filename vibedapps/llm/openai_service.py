@@ -10,7 +10,7 @@ from vibedapps.errors.circuit_breaker import (
     CircuitBreaker,
     get_circuit_breaker_registry,
 )
-from vibedapps.errors.exceptions import LLMServiceError
+from vibedapps.errors.exceptions import ConfigurationError, LLMServiceError
 from vibedapps.errors.retry import retry
 
 logger = logging.getLogger(__name__)
@@ -49,7 +49,11 @@ class OpenAIService:
             enable_circuit_breaker: Whether to enable circuit breaker (default: True)
         """
         self.api_key = api_key or os.environ.get("OPENAI_API_KEY")
-        self.client = AsyncOpenAI(api_key=self.api_key)
+        # The client is created lazily so agents can be constructed without an
+        # API key (e.g. review agents running with LLM analysis disabled, or a
+        # different llm_service wired in later). A missing key only becomes an
+        # error on the first actual API call.
+        self._client: Optional[AsyncOpenAI] = None
 
         # Initialize circuit breaker
         self.enable_circuit_breaker = enable_circuit_breaker
@@ -77,6 +81,18 @@ class OpenAIService:
             self._completion_circuit_breaker = None
             self._embedding_circuit_breaker = None
             logger.info("OpenAI service initialized without circuit breaker")
+
+    @property
+    def client(self) -> AsyncOpenAI:
+        if self._client is None:
+            if not self.api_key:
+                raise ConfigurationError(
+                    "No OpenAI API key configured. Set the OPENAI_API_KEY "
+                    "environment variable (or pass api_key=...), or use the "
+                    "Claude CLI backend instead (--llm claude-cli)."
+                )
+            self._client = AsyncOpenAI(api_key=self.api_key)
+        return self._client
 
     async def register_circuit_breakers(self) -> None:
         """Register circuit breakers with the global registry."""
@@ -216,7 +232,7 @@ class OpenAIService:
                 message="OpenAI rate limit exceeded",
                 status_code=429,
                 cause=e
-            )
+            ) from e
 
         except APITimeoutError as e:
             # Timeout errors are transient and should be retried
@@ -228,7 +244,7 @@ class OpenAIService:
                 message="OpenAI API timeout",
                 status_code=504,
                 cause=e
-            )
+            ) from e
 
         except APIConnectionError as e:
             # Non-timeout connection failures are transient and should be retried
@@ -240,7 +256,7 @@ class OpenAIService:
                 message="OpenAI API connection error",
                 status_code=503,
                 cause=e
-            )
+            ) from e
 
         except APIError as e:
             # Check if this is a transient error (5xx status codes)
@@ -253,7 +269,7 @@ class OpenAIService:
                     message=f"OpenAI API server error: {str(e)}",
                     status_code=e.status_code,
                     cause=e
-                )
+                ) from e
             else:
                 # Permanent error (4xx), don't retry
                 logger.error(
@@ -336,7 +352,7 @@ class OpenAIService:
                 message="OpenAI rate limit exceeded",
                 status_code=429,
                 cause=e
-            )
+            ) from e
 
         except APITimeoutError as e:
             logger.warning(
@@ -347,7 +363,7 @@ class OpenAIService:
                 message="OpenAI API timeout",
                 status_code=504,
                 cause=e
-            )
+            ) from e
 
         except APIConnectionError as e:
             # Non-timeout connection failures are transient and should be retried
@@ -359,7 +375,7 @@ class OpenAIService:
                 message="OpenAI API connection error",
                 status_code=503,
                 cause=e
-            )
+            ) from e
 
         except APIError as e:
             if hasattr(e, 'status_code') and 500 <= e.status_code < 600:
@@ -371,7 +387,7 @@ class OpenAIService:
                     message=f"OpenAI API server error: {str(e)}",
                     status_code=e.status_code,
                     cause=e
-                )
+                ) from e
             else:
                 logger.error(
                     "OpenAI API client error for embeddings",

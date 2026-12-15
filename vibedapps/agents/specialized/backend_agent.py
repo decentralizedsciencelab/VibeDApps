@@ -1,14 +1,11 @@
 import json
-from pathlib import Path
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, HTTPException
-
 from vibedapps.agents.base_agent import AgentConfig, BaseAgent
+from vibedapps.agents.template_files import load_template_set
+from vibedapps.errors.exceptions import ValidationError
 from vibedapps.llm.openai_service import OpenAIService
 from vibedapps.memory.memory_store import InMemoryStore, MemoryStore
-
-_TEMPLATE_PN_SENTINEL = "__DAPP_TPL_PN_S3NT1NEL__"
 
 
 class BackendAgent(BaseAgent):
@@ -38,9 +35,6 @@ class BackendAgent(BaseAgent):
 
         super().__init__(config, memory_store or InMemoryStore(), llm_service)
 
-        # Register specialized endpoints
-        self._register_specialized_endpoints()
-
         # Backend templates by type and language
         self.templates = {
             "javascript": {
@@ -56,23 +50,6 @@ class BackendAgent(BaseAgent):
                 "minimal": self._get_minimal_py_template,
             }
         }
-
-    def _register_specialized_endpoints(self):
-        """Register specialized endpoints for this agent."""
-        router = APIRouter()
-
-        @router.post("/generate")
-        async def generate_backend(specifications: Dict[str, Any]):
-            """Generate backend code based on specifications."""
-            return await self.specialized_capability(specifications=specifications)
-
-        @router.post("/web3-integration")
-        async def generate_web3_integration(contract_details: Dict[str, Any]):
-            """Generate Web3 integration code for a smart contract."""
-            return await self.generate_web3_integration(contract_details)
-
-        # Add the router to the app
-        self.app.include_router(router, prefix="/api/backend")
 
     def _apply_template_substitutions(
         self,
@@ -132,11 +109,15 @@ class BackendAgent(BaseAgent):
         zero_addr = "0x0000000000000000000000000000000000000000"
         if contract_abi:
             for fname in list(customized.keys()):
-                if fname.endswith("contractABI.json"):
+                # JS templates ship config/contractABI.json; Python templates
+                # ship contract_abi.json.
+                if fname.endswith(("contractABI.json", "contract_abi.json")):
                     customized[fname] = json.dumps(contract_abi, indent=2)
         if contract_address and contract_address != zero_addr:
             for fname, content in customized.items():
-                if fname.endswith(".env"):
+                # Templates ship .env.example (and some a .env) holding the
+                # zero-address placeholder.
+                if fname.endswith((".env", ".env.example")):
                     customized[fname] = content.replace(
                         f"CONTRACT_ADDRESS={zero_addr}",
                         f"CONTRACT_ADDRESS={contract_address}",
@@ -150,15 +131,13 @@ class BackendAgent(BaseAgent):
         generation_context = kwargs.get("context")  # New: receive shared context
 
         if not specifications:
-            raise HTTPException(status_code=400, detail="No specifications provided")
+            raise ValidationError("No specifications provided")
 
         # Extract backend details
         backend_type = specifications.get("backendType", "express")
         backend_language = specifications.get("backendLanguage", "javascript")
         project_name = specifications.get("projectName", "dapp-api")
-        project_description = specifications.get("projectDescription", "")
         contract_details = specifications.get("contractDetails", {})
-        network = specifications.get("deploymentOptions", {}).get("network", "ethereum-sepolia")
 
         # NEW: If we have a generation context, extract contract details from it
         if generation_context:
@@ -174,11 +153,11 @@ class BackendAgent(BaseAgent):
         # Get the template function based on language and type
         language_templates = self.templates.get(backend_language)
         if not language_templates:
-            raise HTTPException(status_code=400, detail=f"Unsupported language: {backend_language}")
+            raise ValidationError(f"Unsupported language: {backend_language}")
 
         template_func = language_templates.get(backend_type)
         if not template_func:
-            raise HTTPException(status_code=400, detail=f"Unsupported backend type: {backend_type}")
+            raise ValidationError(f"Unsupported backend type: {backend_type}")
 
         # Generate base templates
         templates = template_func(project_name)
@@ -206,7 +185,7 @@ class BackendAgent(BaseAgent):
     async def generate_web3_integration(self, contract_details: Dict[str, Any]) -> Dict[str, Any]:
         """Generate Web3 integration code for a smart contract."""
         if not contract_details:
-            raise HTTPException(status_code=400, detail="No contract details provided")
+            raise ValidationError("No contract details provided")
 
         contract_name = contract_details.get("contract_name", "MyContract")
         contract_type = contract_details.get("contract_type", "custom")
@@ -286,13 +265,7 @@ class BackendAgent(BaseAgent):
         injected. Templates were extracted verbatim from the former inline
         strings; the loader reproduces the original output byte-for-byte.
         """
-        base = Path(__file__).resolve().parents[2] / "templates" / "backend" / framework
-        files: Dict[str, str] = {}
-        for path in sorted(base.rglob("*")):
-            if path.is_file():
-                rel = path.relative_to(base).as_posix()
-                files[rel] = path.read_text().replace(_TEMPLATE_PN_SENTINEL, project_name)
-        return files
+        return load_template_set("backend", framework, project_name)
 
     def _get_express_template(self, project_name: str) -> Dict[str, str]:
         """Express.js backend template (templates/backend/express/)."""

@@ -41,7 +41,8 @@ contracts) behind the `vibedapps review` command.
 Needs Python 3.9 or newer.
 
 ```bash
-pip install -e ".[cli]"
+pip install -e ".[cli]"        # command line
+pip install -e ".[cli,web]"    # command line + local web UI
 ```
 
 If you want tool-based contract generation (compiled contracts with real
@@ -80,6 +81,25 @@ vibedapps export <project_id> --output ./my_dapp
 # Point the review agents at any codebase
 vibedapps review ./my_dapp --agent security --severity high
 ```
+
+### Web UI
+
+```bash
+vibedapps serve                       # then open http://127.0.0.1:8000
+vibedapps serve --llm claude-cli --port 9000
+```
+
+The UI is a small React app served by the same process: a form for the
+spec, live progress while the agents run, and a browser for generated
+projects with file viewing and zip download. Projects created there land
+in `~/.vibedapps/projects` next to the ones from the CLI. From a clone you
+need to build the UI once (requires Node.js):
+
+```bash
+cd web && npm ci && npm run build
+```
+
+Without a build, `vibedapps serve` still exposes the JSON API under `/api/`.
 
 ### Spec file format
 
@@ -163,3 +183,19 @@ compile the contract yourself.
 
 One version caveat: Hardhat has to be 2.x. The generated
 `hardhat.config.js` is CommonJS, which Hardhat 3 refuses to load.
+
+## Development
+
+```bash
+pip install -e ".[cli,dev,web]"
+pytest              # offline test suite — no API keys or Node.js needed
+ruff check vibedapps tests
+make web            # build the web UI (cd web && npm ci && npm run build)
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines. CI runs lint, the
+test suite on Python 3.9–3.13, and the web UI build.
+
+## License
+
+[MIT](LICENSE)

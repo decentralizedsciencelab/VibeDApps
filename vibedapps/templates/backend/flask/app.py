@@ -14,7 +14,7 @@ app = Flask(__name__)
 CORS(app)
 
 # Load contract ABI
-with open('contract_abi.json', 'r') as f:
+with open('contract_abi.json') as f:
     contract_abi = json.load(f)
 
 # Web3 configuration
@@ -54,7 +54,7 @@ def get_contract_info():
                 'current_block': w3.eth.block_number
             }
         }
-        
+
         return jsonify({'success': True, 'data': contract_info})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -69,20 +69,20 @@ def read_contract(method):
                 'success': False,
                 'error': f'Method {method} does not exist on the contract'
             }), 400
-        
+
         # Parse args if provided
         args = []
         if 'args' in request.args:
             args = json.loads(request.args.get('args'))
-        
+
         # Call the method
         contract_method = getattr(contract.functions, method)
         result = contract_method(*args).call()
-        
+
         # Format result (handle tuples, lists, etc.)
         if isinstance(result, (list, tuple)):
             result = list(result)
-        
+
         return jsonify({'success': True, 'data': result})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -93,24 +93,24 @@ def write_contract(method):
     try:
         data = request.json
         args = data.get('args', [])
-        
+
         # Check if method exists
         if not hasattr(contract.functions, method):
             return jsonify({
-                'success': False, 
+                'success': False,
                 'error': f'Method {method} does not exist on the contract'
             }), 400
-        
+
         # Check if private key is configured
         if not PRIVATE_KEY:
             return jsonify({
-                'success': False, 
+                'success': False,
                 'error': 'Private key not configured'
             }), 500
-        
+
         # Get account from private key
         account = w3.eth.account.from_key(PRIVATE_KEY)
-        
+
         # Build transaction
         contract_method = getattr(contract.functions, method)
         transaction = contract_method(*args).build_transaction({
@@ -120,16 +120,16 @@ def write_contract(method):
             'gasPrice': w3.eth.gas_price,
             'chainId': w3.eth.chain_id,
         })
-        
+
         # Sign and send transaction
         signed_txn = w3.eth.account.sign_transaction(transaction, PRIVATE_KEY)
         tx_hash = w3.eth.send_raw_transaction(signed_txn.rawTransaction)
-        
+
         # Wait for receipt
         receipt = w3.eth.wait_for_transaction_receipt(tx_hash)
-        
+
         return jsonify({
-            'success': True, 
+            'success': True,
             'data': {
                 'transaction_hash': receipt['transactionHash'].hex(),
                 'block_number': receipt['blockNumber'],
@@ -151,7 +151,7 @@ def get_network_status():
             'gas_price': w3.eth.gas_price,
             'is_syncing': w3.eth.syncing
         }
-        
+
         return jsonify({'success': True, 'data': status})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500

@@ -115,13 +115,17 @@ class InMemoryStore(MemoryStore):
         # Structure: {agent_id: {key: TimestampedKnowledge}}
         self.knowledge: Dict[str, Dict[str, TimestampedKnowledge]] = {}
 
-        # Thread safety locks
-        self._conversations_lock = asyncio.Lock()
-        self._knowledge_lock = asyncio.Lock()
+        # Concurrency primitives are created lazily, on first use inside a
+        # running event loop. On Python 3.9 asyncio.Lock()/Event() bind to the
+        # current loop at construction time, so creating them here (in sync
+        # __init__, typically before asyncio.run()) would make every
+        # `async with self._lock` fail with "bound to a different event loop".
+        self.__conversations_lock: Optional[asyncio.Lock] = None
+        self.__knowledge_lock: Optional[asyncio.Lock] = None
+        self.__shutdown_event: Optional[asyncio.Event] = None
 
         # Cleanup task
         self._cleanup_task: Optional[asyncio.Task] = None
-        self._shutdown_event = asyncio.Event()
 
         logger.info(
             "InMemoryStore initialized",
@@ -131,6 +135,24 @@ class InMemoryStore(MemoryStore):
                 "max_messages_per_conversation": self.config.max_messages_per_conversation
             }
         )
+
+    @property
+    def _conversations_lock(self) -> asyncio.Lock:
+        if self.__conversations_lock is None:
+            self.__conversations_lock = asyncio.Lock()
+        return self.__conversations_lock
+
+    @property
+    def _knowledge_lock(self) -> asyncio.Lock:
+        if self.__knowledge_lock is None:
+            self.__knowledge_lock = asyncio.Lock()
+        return self.__knowledge_lock
+
+    @property
+    def _shutdown_event(self) -> asyncio.Event:
+        if self.__shutdown_event is None:
+            self.__shutdown_event = asyncio.Event()
+        return self.__shutdown_event
 
     async def start_cleanup_task(self) -> None:
         """Start the background cleanup task."""

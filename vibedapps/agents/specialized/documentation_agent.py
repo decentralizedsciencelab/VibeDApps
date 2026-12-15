@@ -115,8 +115,8 @@ class DocumentationAgent(BaseReviewAgent):
     async def _check_excessive_comments(self, file_path: str, code: str) -> None:
         """Check for overly commented code (may indicate complexity)."""
         lines = code.split('\n')
-        total_lines = len([l for l in lines if l.strip()])
-        comment_lines = len([l for l in lines if l.strip().startswith('#')])
+        total_lines = len([line for line in lines if line.strip()])
+        comment_lines = len([line for line in lines if line.strip().startswith("#")])
 
         if total_lines > 0:
             comment_ratio = comment_lines / total_lines

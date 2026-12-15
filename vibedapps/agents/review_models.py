@@ -5,7 +5,7 @@ This module defines the core data structures used by review agents
 to report findings, track issues, and generate review reports.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
@@ -85,7 +85,7 @@ class Finding(BaseModel):
     confidence: float = Field(default=1.0, ge=0.0, le=1.0, description="Confidence level (0-1)")
     tags: List[str] = Field(default_factory=list, description="Additional tags for categorization")
     metadata: Dict[str, Any] = Field(default_factory=dict, description="Additional metadata")
-    timestamp: datetime = Field(default_factory=datetime.utcnow, description="When the finding was detected")
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), description="When the finding was detected")
 
     def get_severity_emoji(self) -> str:
         """Get emoji representation of severity."""
@@ -171,7 +171,7 @@ class ReviewMetrics(BaseModel):
 class ReviewReport(BaseModel):
     """Complete review report with findings and analysis."""
     id: str = Field(..., description="Unique identifier for the report")
-    timestamp: datetime = Field(default_factory=datetime.utcnow, description="When the review was completed")
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), description="When the review was completed")
     target: str = Field(..., description="Target of the review (file/directory/project)")
     target_type: str = Field("file", description="Type of target (file, directory, project)")
     agents_used: List[str] = Field(default_factory=list, description="List of agent IDs used")

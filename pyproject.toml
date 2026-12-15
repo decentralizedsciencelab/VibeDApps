@@ -9,16 +9,35 @@ description = "Multi-agent DApp generator: smart contracts, backend, frontend, t
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
+authors = [{ name = "viraaji" }]
+keywords = ["dapp", "ethereum", "solidity", "code-generation", "multi-agent", "llm", "web3"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Code Generators",
+]
 dependencies = [
     "pydantic>=2.4",
     "openai>=1.3",
-    "httpx>=0.25",
     "structlog>=23.0",
-    "fastapi>=0.103",
+    "typing-extensions>=4.0; python_version < '3.10'",
 ]
+
+[project.urls]
+Homepage = "https://github.com/viraaji/VibeDApps"
+Issues = "https://github.com/viraaji/VibeDApps/issues"
 
 [project.optional-dependencies]
 cli = ["rich>=13.0"]
+web = ["fastapi>=0.100", "uvicorn>=0.23"]
+dev = ["pytest>=7.0", "pytest-asyncio>=0.21", "ruff>=0.9", "httpx>=0.24", "build>=1.0"]
 
 [project.scripts]
 vibedapps = "vibedapps.cli:main"
@@ -27,4 +46,22 @@ vibedapps = "vibedapps.cli:main"
 include = ["vibedapps*"]
 
 [tool.setuptools.package-data]
-vibedapps = ["templates/**/*", "templates/**/.*"]
+vibedapps = ["templates/**/*", "templates/**/.*", "web/static/**/*"]
+
+[tool.setuptools.exclude-package-data]
+vibedapps = ["**/__pycache__/*", "**/*.pyc"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 120
+target-version = "py39"
+# templates/ holds payload files copied verbatim into generated projects,
+# not library code
+extend-exclude = ["vibedapps/templates"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP"]
+ignore = ["E501", "UP006", "UP007", "UP035", "UP045"]

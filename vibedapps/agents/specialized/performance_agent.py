@@ -361,7 +361,7 @@ class PerformanceAgent(BaseReviewAgent):
                 await_count = 0
                 sequential_awaits = []
 
-                for i, child in enumerate(node.body):
+                for _i, child in enumerate(node.body):
                     if isinstance(child, ast.Expr) and isinstance(child.value, ast.Await):
                         await_count += 1
                         sequential_awaits.append(child.lineno if hasattr(child, 'lineno') else None)
