@@ -1,12 +1,12 @@
 import json
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import structlog
-from fastapi import APIRouter, HTTPException
 
 from vibedapps.agents.base_agent import AgentConfig, BaseAgent
+from vibedapps.errors.exceptions import ValidationError
 from vibedapps.llm.openai_service import OpenAIService
 from vibedapps.memory.memory_store import InMemoryStore, MemoryStore
 from vibedapps.orchestration.generation_context import DAppGenerationContext
@@ -20,6 +20,10 @@ logger = structlog.get_logger(__name__)
 
 class SmartContractAgent(BaseAgent):
     """Agent specialized for generating smart contract code."""
+
+    # Hybrid strategy: how many times a non-compiling LLM enhancement is sent
+    # back with the compiler error before the tool-generated contract is kept.
+    MAX_ENHANCEMENT_REPAIRS = 1
 
     def __init__(
             self,
@@ -52,9 +56,6 @@ class SmartContractAgent(BaseAgent):
         self.tool_executor = tool_executor or ToolExecutor()
         self.logger = logger.bind(agent_id=self.id, agent_name=self.config.name)
 
-        # Register specialized endpoints
-        self._register_specialized_endpoints()
-
         # Contract templates
         self.contract_templates = {
             "erc20": self._get_erc20_template,
@@ -65,23 +66,6 @@ class SmartContractAgent(BaseAgent):
             "marketplace": self._get_marketplace_template,
             "custom": self._get_custom_template,
         }
-
-    def _register_specialized_endpoints(self):
-        """Register specialized endpoints for this agent."""
-        router = APIRouter()
-
-        @router.post("/generate")
-        async def generate_contract(specifications: Dict[str, Any]):
-            """Generate smart contract code based on specifications."""
-            return await self.specialized_capability(specifications=specifications)
-
-        @router.post("/validate")
-        async def validate_contract(contract_code: str):
-            """Validate smart contract code."""
-            return await self.validate_contract(contract_code)
-
-        # Add the router to the app
-        self.app.include_router(router, prefix="/api/smart-contract")
 
     async def specialized_capability(self, **kwargs) -> Any:
         """
@@ -97,12 +81,12 @@ class SmartContractAgent(BaseAgent):
         user_strategy = kwargs.get("strategy")  # Optional user-specified strategy
 
         if not specifications:
-            raise HTTPException(status_code=400, detail="No specifications provided")
+            raise ValidationError("No specifications provided")
 
         # Extract contract details
         contract_type = specifications.get("contractType", "custom")
         contract_features = specifications.get("contractFeatures", {})
-        project_name = specifications.get("projectName", "MyToken")
+        project_name = self._sanitize_contract_name(specifications.get("projectName", "MyToken"))
         project_description = specifications.get("projectDescription", "")
 
         # Determine generation strategy
@@ -258,42 +242,42 @@ import "@openzeppelin/contracts/utils/Strings.sol";
  */
 contract {token_name} is ERC721Enumerable, Ownable {{
     using Strings for uint256;
-    
+
     string private _baseTokenURI;
     uint256 private _price = 0.05 ether;
     uint256 private _maxSupply = 10000;
-    
+
     /**
-     * @dev Constructor 
+     * @dev Constructor
      */
     constructor() ERC721("{token_name}", "{token_name[0:3]}") Ownable(msg.sender) {{
         _baseTokenURI = "";
     }}
-    
+
     /**
      * @dev Base URI for computing {{tokenURI}}.
      */
     function _baseURI() internal view override returns (string memory) {{
         return _baseTokenURI;
     }}
-    
+
     /**
      * @dev Sets the base URI for all token IDs.
      */
     function setBaseURI(string memory baseURI) external onlyOwner {{
         _baseTokenURI = baseURI;
     }}
-    
+
     /**
      * @dev Mints a new token.
      */
     function mint() external payable {{
         require(totalSupply() < _maxSupply, "Max supply reached");
         require(msg.value >= _price, "Insufficient payment");
-        
+
         _mint(msg.sender, totalSupply());
     }}
-    
+
     /**
      * @dev Allows the owner to withdraw the contract balance.
      */
@@ -320,12 +304,12 @@ contract {token_name} is ERC1155, Ownable {{
     uint256 public constant GOLD = 0;
     uint256 public constant SILVER = 1;
     uint256 public constant BRONZE = 2;
-    
+
     // Token URIs
     mapping(uint256 => string) private _tokenURIs;
-    
+
     /**
-     * @dev Constructor 
+     * @dev Constructor
      */
     constructor() ERC1155("") Ownable(msg.sender) {{
         // Mint some initial tokens to the owner
@@ -333,7 +317,7 @@ contract {token_name} is ERC1155, Ownable {{
         _mint(msg.sender, SILVER, 1000, "");
         _mint(msg.sender, BRONZE, 10000, "");
     }}
-    
+
     /**
      * @dev Sets the URI for a token type.
      */
@@ -341,21 +325,21 @@ contract {token_name} is ERC1155, Ownable {{
         _tokenURIs[tokenId] = tokenURI;
         emit URI(tokenURI, tokenId);
     }}
-    
+
     /**
      * @dev Returns the URI for a given token ID.
      */
     function uri(uint256 tokenId) public view override returns (string memory) {{
         return _tokenURIs[tokenId];
     }}
-    
+
     /**
      * @dev Mints new tokens.
      */
     function mint(address to, uint256 id, uint256 amount) external onlyOwner {{
         _mint(to, id, amount, "");
     }}
-    
+
     /**
      * @dev Batch mints new tokens.
      */
@@ -380,10 +364,10 @@ import "@openzeppelin/contracts/governance/extensions/GovernorTimelockControl.so
  * @title {dao_name}
  * @dev Implementation of the {dao_name} DAO governance system
  */
-contract {dao_name}Governor is Governor, GovernorSettings, GovernorCountingSimple, GovernorVotes, GovernorVotesQuorumFraction, GovernorTimelockControl {{
+contract {dao_name} is Governor, GovernorSettings, GovernorCountingSimple, GovernorVotes, GovernorVotesQuorumFraction, GovernorTimelockControl {{
     constructor(IVotes _token, TimelockController _timelock)
         Governor("{dao_name}")
-        GovernorSettings(1 /* 1 block */, 50400 /* 1 week */, 0)
+        GovernorSettings(7200 /* 1 day */, 50400 /* 1 week */, 0)
         GovernorVotes(_token)
         GovernorVotesQuorumFraction(4)
         GovernorTimelockControl(_timelock)
@@ -394,7 +378,7 @@ contract {dao_name}Governor is Governor, GovernorSettings, GovernorCountingSimpl
     function votingDelay()
         public
         view
-        override(IGovernor, GovernorSettings)
+        override(Governor, GovernorSettings)
         returns (uint256)
     {{
         return super.votingDelay();
@@ -403,7 +387,7 @@ contract {dao_name}Governor is Governor, GovernorSettings, GovernorCountingSimpl
     function votingPeriod()
         public
         view
-        override(IGovernor, GovernorSettings)
+        override(Governor, GovernorSettings)
         returns (uint256)
     {{
         return super.votingPeriod();
@@ -412,7 +396,7 @@ contract {dao_name}Governor is Governor, GovernorSettings, GovernorCountingSimpl
     function quorum(uint256 blockNumber)
         public
         view
-        override(IGovernor, GovernorVotesQuorumFraction)
+        override(Governor, GovernorVotesQuorumFraction)
         returns (uint256)
     {{
         return super.quorum(blockNumber);
@@ -427,19 +411,37 @@ contract {dao_name}Governor is Governor, GovernorSettings, GovernorCountingSimpl
         return super.state(proposalId);
     }}
 
-    function propose(address[] memory targets, uint256[] memory values, bytes[] memory calldatas, string memory description)
+    function proposalNeedsQueuing(uint256 proposalId)
         public
-        override(Governor, IGovernor)
-        returns (uint256)
+        view
+        override(Governor, GovernorTimelockControl)
+        returns (bool)
     {{
-        return super.propose(targets, values, calldatas, description);
+        return super.proposalNeedsQueuing(proposalId);
     }}
 
-    function _execute(uint256 proposalId, address[] memory targets, uint256[] memory values, bytes[] memory calldatas, bytes32 descriptionHash)
+    function proposalThreshold()
+        public
+        view
+        override(Governor, GovernorSettings)
+        returns (uint256)
+    {{
+        return super.proposalThreshold();
+    }}
+
+    function _queueOperations(uint256 proposalId, address[] memory targets, uint256[] memory values, bytes[] memory calldatas, bytes32 descriptionHash)
+        internal
+        override(Governor, GovernorTimelockControl)
+        returns (uint48)
+    {{
+        return super._queueOperations(proposalId, targets, values, calldatas, descriptionHash);
+    }}
+
+    function _executeOperations(uint256 proposalId, address[] memory targets, uint256[] memory values, bytes[] memory calldatas, bytes32 descriptionHash)
         internal
         override(Governor, GovernorTimelockControl)
     {{
-        super._execute(proposalId, targets, values, calldatas, descriptionHash);
+        super._executeOperations(proposalId, targets, values, calldatas, descriptionHash);
     }}
 
     function _cancel(address[] memory targets, uint256[] memory values, bytes[] memory calldatas, bytes32 descriptionHash)
@@ -458,15 +460,6 @@ contract {dao_name}Governor is Governor, GovernorSettings, GovernorCountingSimpl
     {{
         return super._executor();
     }}
-
-    function supportsInterface(bytes4 interfaceId)
-        public
-        view
-        override(Governor, GovernorTimelockControl)
-        returns (bool)
-    {{
-        return super.supportsInterface(interfaceId);
-    }}
 }}"""
 
     def _get_defi_template(self, protocol_name: str) -> str:
@@ -477,7 +470,7 @@ pragma solidity ^0.8.20;
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import "@openzeppelin/contracts/access/Ownable.sol";
-import "@openzeppelin/contracts/security/ReentrancyGuard.sol";
+import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 /**
  * @title {protocol_name}
@@ -488,45 +481,45 @@ contract {protocol_name} is Ownable, ReentrancyGuard {{
 
     // The token being staked
     IERC20 public immutable stakingToken;
-    
+
     // The token being paid as rewards
     IERC20 public immutable rewardsToken;
-    
+
     // Duration of rewards to be paid out (in seconds)
     uint256 public duration = 7 days;
-    
+
     // Timestamp of when the rewards finish
     uint256 public finishAt;
-    
+
     // Minimum of last updated time and reward finish time
     uint256 public updatedAt;
-    
+
     // Reward to be paid out per second
     uint256 public rewardRate;
-    
+
     // Sum of (reward rate * dt * 1e18 / total supply)
     uint256 public rewardPerTokenStored;
-    
+
     // User address => rewardPerTokenStored
     mapping(address => uint256) public userRewardPerTokenPaid;
-    
+
     // User address => rewards to be claimed
     mapping(address => uint256) public rewards;
-    
+
     // Total staked
     uint256 public totalSupply;
-    
+
     // User address => staked amount
     mapping(address => uint256) public balanceOf;
 
     /**
-     * @dev Constructor 
+     * @dev Constructor
      */
     constructor(address _stakingToken, address _rewardsToken) Ownable(msg.sender) {{
         stakingToken = IERC20(_stakingToken);
         rewardsToken = IERC20(_rewardsToken);
     }}
-    
+
     /**
      * @dev Sets the reward rate for the staking contract
      */
@@ -534,72 +527,72 @@ contract {protocol_name} is Ownable, ReentrancyGuard {{
         require(finishAt < block.timestamp, "Reward duration not finished");
         duration = _duration;
     }}
-    
+
     /**
      * @dev Adds reward to be distributed over the duration
      */
     function notifyRewardAmount(uint256 amount) external onlyOwner {{
         _updateReward(address(0));
-        
+
         if (block.timestamp >= finishAt) {{
             rewardRate = amount / duration;
         }} else {{
             uint256 remainingRewards = (finishAt - block.timestamp) * rewardRate;
             rewardRate = (amount + remainingRewards) / duration;
         }}
-        
+
         require(rewardRate > 0, "Reward rate = 0");
         require(
             rewardRate * duration <= rewardsToken.balanceOf(address(this)),
             "Reward amount > balance"
         );
-        
+
         finishAt = block.timestamp + duration;
         updatedAt = block.timestamp;
     }}
-    
+
     /**
      * @dev Stake tokens to the contract
      */
     function stake(uint256 amount) external nonReentrant {{
         require(amount > 0, "Amount = 0");
-        
+
         _updateReward(msg.sender);
-        
+
         stakingToken.safeTransferFrom(msg.sender, address(this), amount);
-        
+
         balanceOf[msg.sender] += amount;
         totalSupply += amount;
     }}
-    
+
     /**
      * @dev Withdraw staked tokens
      */
     function withdraw(uint256 amount) external nonReentrant {{
         require(amount > 0, "Amount = 0");
         require(balanceOf[msg.sender] >= amount, "Not enough staked");
-        
+
         _updateReward(msg.sender);
-        
+
         balanceOf[msg.sender] -= amount;
         totalSupply -= amount;
-        
+
         stakingToken.safeTransfer(msg.sender, amount);
     }}
-    
+
     /**
      * @dev Claim rewards
      */
     function claimReward() external nonReentrant {{
         _updateReward(msg.sender);
-        
+
         uint256 reward = rewards[msg.sender];
         if (reward > 0) {{
             rewards[msg.sender] = 0;
             rewardsToken.safeTransfer(msg.sender, reward);
         }}
     }}
-    
+
     /**
      * @dev Returns reward per token
      */
@@ -607,34 +600,34 @@ contract {protocol_name} is Ownable, ReentrancyGuard {{
         if (totalSupply == 0) {{
             return rewardPerTokenStored;
         }}
-        
-        return rewardPerTokenStored + 
+
+        return rewardPerTokenStored +
             (((min(block.timestamp, finishAt) - updatedAt) * rewardRate * 1e18) / totalSupply);
     }}
-    
+
     /**
      * @dev Returns the amount of rewards a user can claim
      */
     function earned(address account) public view returns (uint256) {{
         return
-            ((balanceOf[account] * 
+            ((balanceOf[account] *
                 (rewardPerToken() - userRewardPerTokenPaid[account])) / 1e18) +
             rewards[account];
     }}
-    
+
     /**
      * @dev Updates the reward for a user
      */
     function _updateReward(address account) private {{
         rewardPerTokenStored = rewardPerToken();
         updatedAt = min(block.timestamp, finishAt);
-        
+
         if (account != address(0)) {{
             rewards[account] = earned(account);
             userRewardPerTokenPaid[account] = rewardPerTokenStored;
         }}
     }}
-    
+
     /**
      * @dev Returns the minimum of two values
      */
@@ -651,7 +644,7 @@ pragma solidity ^0.8.20;
 import "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/access/Ownable.sol";
-import "@openzeppelin/contracts/security/ReentrancyGuard.sol";
+import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 /**
  * @title {marketplace_name}
@@ -668,18 +661,18 @@ contract {marketplace_name} is Ownable, ReentrancyGuard {{
         uint256 price;
         bool sold;
     }}
-    
+
     // Fee variables
     uint256 public marketFee = 250; // 2.5% fee (2.5% = 250 / 10000)
     uint256 private constant DENOMINATOR = 10000;
-    
+
     // Item ID counter
     uint256 private _itemIds;
     uint256 private _itemsSold;
-    
+
     // Mapping to keep track of market items
     mapping(uint256 => MarketItem) private idToMarketItem;
-    
+
     // Events
     event MarketItemCreated(
         uint256 indexed itemId,
@@ -690,7 +683,7 @@ contract {marketplace_name} is Ownable, ReentrancyGuard {{
         uint256 price,
         bool sold
     );
-    
+
     event MarketItemSold(
         uint256 indexed itemId,
         address indexed nftContract,
@@ -699,12 +692,12 @@ contract {marketplace_name} is Ownable, ReentrancyGuard {{
         address owner,
         uint256 price
     );
-    
+
     /**
-     * @dev Constructor 
+     * @dev Constructor
      */
     constructor() Ownable(msg.sender) {{}}
-    
+
     /**
      * @dev Sets the marketplace fee
      */
@@ -712,7 +705,7 @@ contract {marketplace_name} is Ownable, ReentrancyGuard {{
         require(fee <= 1000, "Fee too high"); // Max 10%
         marketFee = fee;
     }}
-    
+
     /**
      * @dev Creates a market item for sale
      */
@@ -722,10 +715,10 @@ contract {marketplace_name} is Ownable, ReentrancyGuard {{
         uint256 price
     ) external nonReentrant {{
         require(price > 0, "Price must be greater than 0");
-        
+
         _itemIds++;
         uint256 itemId = _itemIds;
-        
+
         idToMarketItem[itemId] = MarketItem(
             itemId,
             nftContract,
@@ -735,9 +728,9 @@ contract {marketplace_name} is Ownable, ReentrancyGuard {{
             price,
             false
         );
-        
+
         IERC721(nftContract).transferFrom(msg.sender, address(this), tokenId);
-        
+
         emit MarketItemCreated(
             itemId,
             nftContract,
@@ -748,7 +741,7 @@ contract {marketplace_name} is Ownable, ReentrancyGuard {{
             false
         );
     }}
-    
+
     /**
      * @dev Creates a market sale
      */
@@ -759,28 +752,28 @@ contract {marketplace_name} is Ownable, ReentrancyGuard {{
         uint256 price = idToMarketItem[itemId].price;
         uint256 tokenId = idToMarketItem[itemId].tokenId;
         address seller = idToMarketItem[itemId].seller;
-        
+
         require(msg.value == price, "Please submit the asking price");
         require(!idToMarketItem[itemId].sold, "Item already sold");
-        
+
         // Calculate fee
         uint256 fee = (price * marketFee) / DENOMINATOR;
         uint256 sellerAmount = price - fee;
-        
+
         // Transfer fee to contract owner
         payable(owner()).transfer(fee);
-        
+
         // Transfer remaining to seller
         payable(seller).transfer(sellerAmount);
-        
+
         // Transfer NFT to buyer
         IERC721(nftContract).transferFrom(address(this), msg.sender, tokenId);
-        
+
         // Update item status
         idToMarketItem[itemId].owner = msg.sender;
         idToMarketItem[itemId].sold = true;
         _itemsSold++;
-        
+
         emit MarketItemSold(
             itemId,
             nftContract,
@@ -790,7 +783,7 @@ contract {marketplace_name} is Ownable, ReentrancyGuard {{
             price
         );
     }}
-    
+
     /**
      * @dev Returns all unsold market items
      */
@@ -798,7 +791,7 @@ contract {marketplace_name} is Ownable, ReentrancyGuard {{
         uint256 itemCount = _itemIds;
         uint256 unsoldItemCount = _itemIds - _itemsSold;
         uint256 currentIndex = 0;
-        
+
         MarketItem[] memory items = new MarketItem[](unsoldItemCount);
         for (uint256 i = 1; i <= itemCount; i++) {{
             if (!idToMarketItem[i].sold) {{
@@ -806,10 +799,10 @@ contract {marketplace_name} is Ownable, ReentrancyGuard {{
                 currentIndex++;
             }}
         }}
-        
+
         return items;
     }}
-    
+
     /**
      * @dev Returns only items that a user has purchased
      */
@@ -817,13 +810,13 @@ contract {marketplace_name} is Ownable, ReentrancyGuard {{
         uint256 totalItemCount = _itemIds;
         uint256 itemCount = 0;
         uint256 currentIndex = 0;
-        
+
         for (uint256 i = 1; i <= totalItemCount; i++) {{
             if (idToMarketItem[i].owner == msg.sender) {{
                 itemCount++;
             }}
         }}
-        
+
         MarketItem[] memory items = new MarketItem[](itemCount);
         for (uint256 i = 1; i <= totalItemCount; i++) {{
             if (idToMarketItem[i].owner == msg.sender) {{
@@ -831,10 +824,10 @@ contract {marketplace_name} is Ownable, ReentrancyGuard {{
                 currentIndex++;
             }}
         }}
-        
+
         return items;
     }}
-    
+
     /**
      * @dev Returns only items a user has listed
      */
@@ -842,13 +835,13 @@ contract {marketplace_name} is Ownable, ReentrancyGuard {{
         uint256 totalItemCount = _itemIds;
         uint256 itemCount = 0;
         uint256 currentIndex = 0;
-        
+
         for (uint256 i = 1; i <= totalItemCount; i++) {{
             if (idToMarketItem[i].seller == msg.sender) {{
                 itemCount++;
             }}
         }}
-        
+
         MarketItem[] memory items = new MarketItem[](itemCount);
         for (uint256 i = 1; i <= totalItemCount; i++) {{
             if (idToMarketItem[i].seller == msg.sender) {{
@@ -856,7 +849,7 @@ contract {marketplace_name} is Ownable, ReentrancyGuard {{
                 currentIndex++;
             }}
         }}
-        
+
         return items;
     }}
 }}"""
@@ -954,7 +947,7 @@ contract {contract_name} is Ownable, Pausable {{
             contracts_dir = project_dir / "contracts"
             contracts_dir.mkdir(exist_ok=True)
 
-            contract_name = specifications.get("projectName", "MyContract")
+            contract_name = self._sanitize_contract_name(specifications.get("projectName", "MyToken"))
             contract_file = contracts_dir / f"{contract_name}.sol"
             contract_file.write_text(contract_code)
 
@@ -976,32 +969,32 @@ contract {contract_name} is Ownable, Pausable {{
                 # TODO: Implement LLM-based error fixing
                 raise Exception(f"Compilation failed: {compile_result.error_message}")
 
-            # Extract ABI and bytecode from artifacts
-            artifacts_dir = project_dir / "artifacts" / "contracts" / f"{contract_name}.sol"
-            artifact_file = artifacts_dir / f"{contract_name}.json"
+            abi, bytecode = self._read_hardhat_artifact(project_dir, contract_name)
 
-            if artifact_file.exists():
-                artifact_data = json.loads(artifact_file.read_text())
-                abi = artifact_data.get("abi", [])
-                bytecode = artifact_data.get("bytecode", "")
-
-                return {
-                    "contract_name": contract_name,
-                    "contract_type": contract_type,
-                    "contract_code": contract_code,
-                    "abi": abi,
-                    "bytecode": bytecode,
-                    "compilation_success": True,
-                    "tool_used": "hardhat",
-                }
-            else:
-                raise Exception(f"Artifact file not found: {artifact_file}")
+            return {
+                "contract_name": contract_name,
+                "contract_type": contract_type,
+                "contract_code": contract_code,
+                "abi": abi,
+                "bytecode": bytecode,
+                "compilation_success": True,
+                "tool_used": "hardhat",
+            }
 
         except Exception as e:
             self.logger.error("hardhat_generation_failed", error=str(e))
             if context:
                 context.record_fallback(f"Hardhat generation failed: {str(e)}")
             raise
+
+    @staticmethod
+    def _read_hardhat_artifact(project_dir: Path, contract_name: str):
+        """Return (abi, bytecode) from the Hardhat artifact for contract_name."""
+        artifact_file = project_dir / "artifacts" / "contracts" / f"{contract_name}.sol" / f"{contract_name}.json"
+        if not artifact_file.exists():
+            raise Exception(f"Artifact file not found: {artifact_file}")
+        artifact_data = json.loads(artifact_file.read_text())
+        return artifact_data.get("abi", []), artifact_data.get("bytecode", "")
 
     async def _generate_with_openzeppelin(
         self,
@@ -1033,7 +1026,7 @@ contract {contract_name} is Ownable, Pausable {{
             # Map specifications to OpenZeppelin parameters
             contract_type = specifications.get("contractType", "erc20")
             features = specifications.get("contractFeatures", {})
-            contract_name = specifications.get("projectName", "MyToken")
+            contract_name = self._sanitize_contract_name(specifications.get("projectName", "MyToken"))
 
             # Feature flags arrive as {name: bool}; the adapter expects the
             # enabled feature names.
@@ -1084,7 +1077,7 @@ contract {contract_name} is Ownable, Pausable {{
         """
         contract_type = specifications.get("contractType", "custom")
         contract_features = specifications.get("contractFeatures", {})
-        project_name = specifications.get("projectName", "MyToken")
+        project_name = self._sanitize_contract_name(specifications.get("projectName", "MyToken"))
         project_description = specifications.get("projectDescription", "")
 
         # Get contract template function
@@ -1119,6 +1112,23 @@ contract {contract_name} is Ownable, Pausable {{
         )
 
         return self._strip_code_fences(contract_code)
+
+    @staticmethod
+    def _sanitize_contract_name(name: str) -> str:
+        """Turn an arbitrary project name into a valid Solidity identifier.
+
+        Project names like "My Token" or "3d-marketplace" are interpolated
+        into `contract <name>` and used as the .sol file name; anything that
+        is not a valid identifier produces uncompilable code or a missing
+        Hardhat artifact.
+        """
+        cleaned = "".join(part[:1].upper() + part[1:] for part in
+                          "".join(c if c.isalnum() else " " for c in name).split())
+        if not cleaned:
+            return "MyContract"
+        if cleaned[0].isdigit():
+            cleaned = "C" + cleaned
+        return cleaned
 
     @staticmethod
     def _strip_code_fences(code: str) -> str:
@@ -1214,15 +1224,45 @@ contract {contract_name} is Ownable, Pausable {{
                     {"role": "user", "content": enhancement_prompt}
                 ]
 
-                enhanced_code = await self.llm.generate_completion(
-                    messages=messages,
-                    model=self.config.model,
-                    temperature=0.3  # Slightly higher for customization
-                )
+                enhanced_code = await self._enhancement_completion(messages)
 
-                result["contract_code"] = enhanced_code
+                # Only swap in the LLM version if it still looks like a
+                # contract and recompiles in the same Hardhat project, so the
+                # shipped ABI/bytecode always match the shipped source. A
+                # compile failure gets the compiler error back for a bounded
+                # number of repair attempts before the tool output is kept.
+                result["enhanced_with_llm"] = False
+                contract_name = result["contract_name"]
+                for attempt in range(self.MAX_ENHANCEMENT_REPAIRS + 1):
+                    if "contract" not in enhanced_code or "pragma" not in enhanced_code:
+                        break
+                    if enhanced_code.strip() == contract_code.strip():
+                        result["enhanced_with_llm"] = True
+                        break
+                    recompiled, error = await self._recompile_enhanced_contract(
+                        project_dir, contract_name, enhanced_code, context
+                    )
+                    if recompiled:
+                        if attempt:
+                            self.logger.info("enhanced_contract_repaired", attempts=attempt)
+                        result["contract_code"] = enhanced_code
+                        result["abi"], result["bytecode"] = recompiled
+                        result["enhanced_with_llm"] = True
+                        break
+                    if attempt == self.MAX_ENHANCEMENT_REPAIRS:
+                        if context:
+                            context.record_fallback(
+                                "LLM-enhanced contract failed to compile after "
+                                f"{attempt} repair attempt(s), keeping tool output: "
+                                f"{self._compiler_error_excerpt(error)}"
+                            )
+                        break
+                    messages = messages + [
+                        {"role": "assistant", "content": enhanced_code},
+                        {"role": "user", "content": self._repair_prompt(contract_name, error)},
+                    ]
+                    enhanced_code = await self._enhancement_completion(messages)
                 result["strategy"] = "hybrid"
-                result["enhanced_with_llm"] = True
 
                 return result
 
@@ -1232,6 +1272,65 @@ contract {contract_name} is Ownable, Pausable {{
             if context:
                 context.record_fallback(f"Hybrid strategy failed: {str(e)}")
             return await self._generate_with_llm_only_strategy(specifications, context)
+
+    async def _enhancement_completion(self, messages: List[Dict[str, str]]) -> str:
+        """One LLM call of the hybrid enhancement loop, with code fences stripped."""
+        reply = await self.llm.generate_completion(
+            messages=messages,
+            model=self.config.model,
+            temperature=0.3  # Slightly higher for customization
+        )
+        return self._strip_code_fences(reply)
+
+    @staticmethod
+    def _compiler_error_excerpt(error: str, limit: int = 4000) -> str:
+        """The part of a Hardhat error worth showing an LLM: no Node/URL noise, bounded size."""
+        noise = ("You are currently using Node.js", "hardhat.org", "--show-stack-traces")
+        lines = [line for line in (error or "").splitlines() if not any(n in line for n in noise)]
+        text = "\n".join(lines).strip()
+        return text[:limit]
+
+    def _repair_prompt(self, contract_name: str, error: str) -> str:
+        return (
+            "That contract does not compile with Hardhat (solc + OpenZeppelin v5). "
+            "Compiler output:\n\n"
+            f"{self._compiler_error_excerpt(error)}\n\n"
+            f"Fix every error and output the complete corrected Solidity file. "
+            f"Keep the contract named {contract_name}, keep the same imports path style, "
+            "and output only Solidity code."
+        )
+
+    async def _recompile_enhanced_contract(
+        self,
+        project_dir: Path,
+        contract_name: str,
+        enhanced_code: str,
+        context: Optional[DAppGenerationContext] = None
+    ) -> Tuple[Optional[Tuple[List[Dict[str, Any]], str]], str]:
+        """Compile LLM-enhanced source in the existing Hardhat project.
+
+        Returns ((abi, bytecode), "") on success. When the enhanced source
+        does not compile (or renamed the contract) it returns (None, error),
+        and the original source is restored on disk so the caller can keep
+        the tool-generated contract or ask the LLM for a repair.
+        """
+        contract_file = project_dir / "contracts" / f"{contract_name}.sol"
+        original_code = contract_file.read_text()
+        contract_file.write_text(enhanced_code)
+
+        hardhat = HardhatAdapter(self.tool_executor)
+        compile_result = await hardhat.compile_contracts(project_dir)
+        if context:
+            context.add_tool_execution_result(compile_result)
+
+        try:
+            if not compile_result.success:
+                raise Exception(compile_result.error_message or "compilation failed")
+            return self._read_hardhat_artifact(project_dir, contract_name), ""
+        except Exception as e:
+            self.logger.warning("enhanced_contract_compilation_failed", error=str(e))
+            contract_file.write_text(original_code)
+            return None, str(e)
 
     async def _generate_with_llm_only_strategy(
         self,
@@ -1248,7 +1347,7 @@ contract {contract_name} is Ownable, Pausable {{
 
         contract_type = specifications.get("contractType", "custom")
         contract_features = specifications.get("contractFeatures", {})
-        project_name = specifications.get("projectName", "MyToken")
+        project_name = self._sanitize_contract_name(specifications.get("projectName", "MyToken"))
 
         # Generate contract code using LLM
         contract_code = await self._generate_contract_with_llm(specifications)

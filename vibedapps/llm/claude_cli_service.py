@@ -6,8 +6,8 @@ local `claude` CLI (Claude Code) instead of the OpenAI API. This avoids
 per-call API spend by using the user's existing CLI auth.
 
 Implements the subset of the OpenAIService interface exercised by the agent
-pipeline: generate_completion() plus the circuit-breaker no-ops that main_api
-calls at startup. Embeddings are stubbed (not on the generation path).
+pipeline: generate_completion() plus circuit-breaker no-ops for interface
+parity. Embeddings are stubbed (not on the generation path).
 
 Model is forced to Sonnet regardless of the caller's `model=` argument, since
 callers pass OpenAI model ids (e.g. "gpt-4o") that mean nothing here.
@@ -36,7 +36,7 @@ class ClaudeCLIService:
         self.call_count = 0
         self.total_wall_seconds = 0.0
 
-    # ---- interface parity with OpenAIService (main_api calls these) ----
+    # ---- interface parity with OpenAIService ----
     async def register_circuit_breakers(self) -> None:
         return None
 
@@ -77,17 +77,25 @@ class ClaudeCLIService:
 
         loop = asyncio.get_event_loop()
         t0 = loop.time()
-        proc = await asyncio.create_subprocess_exec(
-            self.cli_path,
-            "-p",
-            "--model",
-            self.model,
-            "--output-format",
-            "text",
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                self.cli_path,
+                "-p",
+                "--model",
+                self.model,
+                "--output-format",
+                "text",
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except FileNotFoundError:
+            raise RuntimeError(
+                f"claude CLI not found at '{self.cli_path}'. Install Claude Code "
+                "(https://claude.com/claude-code) and log in, or pass "
+                "cli_path=... pointing at the binary. Alternatively use the "
+                "OpenAI backend (--llm openai)."
+            ) from None
         try:
             stdout, stderr = await asyncio.wait_for(
                 proc.communicate(input=prompt.encode()),
@@ -95,9 +103,10 @@ class ClaudeCLIService:
             )
         except asyncio.TimeoutError:
             proc.kill()
+            await proc.wait()
             raise RuntimeError(
                 f"claude CLI timed out after {self.timeout}s (model={self.model})"
-            )
+            ) from None
 
         elapsed = loop.time() - t0
         self.call_count += 1

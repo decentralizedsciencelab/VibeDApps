@@ -1,14 +1,11 @@
 import json
-from pathlib import Path
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, HTTPException
-
 from vibedapps.agents.base_agent import AgentConfig, BaseAgent
+from vibedapps.agents.template_files import load_template_set
+from vibedapps.errors.exceptions import ValidationError
 from vibedapps.llm.openai_service import OpenAIService
 from vibedapps.memory.memory_store import InMemoryStore, MemoryStore
-
-_TEMPLATE_PN_SENTINEL = "__DAPP_TPL_PN_S3NT1NEL__"
 
 
 class FrontendAgent(BaseAgent):
@@ -38,9 +35,6 @@ class FrontendAgent(BaseAgent):
 
         super().__init__(config, memory_store or InMemoryStore(), llm_service)
 
-        # Register specialized endpoints
-        self._register_specialized_endpoints()
-
         # Frontend templates by framework
         self.framework_templates = {
             "react": self._get_react_template,
@@ -49,23 +43,6 @@ class FrontendAgent(BaseAgent):
             "pure": self._get_html_template,
             "html": self._get_html_template,
         }
-
-    def _register_specialized_endpoints(self):
-        """Register specialized endpoints for this agent."""
-        router = APIRouter()
-
-        @router.post("/generate")
-        async def generate_frontend(specifications: Dict[str, Any]):
-            """Generate frontend code based on specifications."""
-            return await self.specialized_capability(specifications=specifications)
-
-        @router.post("/components")
-        async def generate_components(component_details: Dict[str, Any]):
-            """Generate specific UI components."""
-            return await self.generate_components(component_details)
-
-        # Add the router to the app
-        self.app.include_router(router, prefix="/api/frontend")
 
     def _apply_template_substitutions(
         self,
@@ -132,13 +109,13 @@ class FrontendAgent(BaseAgent):
         generation_context = kwargs.get("context")  # New: receive shared context
 
         if not specifications:
-            raise HTTPException(status_code=400, detail="No specifications provided")
+            raise ValidationError("No specifications provided")
 
         # Extract frontend details
         framework = specifications.get("frontendFramework", "react")
         project_name = specifications.get("projectName", "dapp-ui")
-        project_description = specifications.get("projectDescription", "")
-        ui_components = specifications.get("uiComponents", {})
+        specifications.get("projectDescription", "")
+        specifications.get("uiComponents", {})
         contract_details = specifications.get("contractDetails", {})
 
         # NEW: If we have a generation context, extract contract and backend details
@@ -185,7 +162,7 @@ class FrontendAgent(BaseAgent):
     async def generate_components(self, component_details: Dict[str, Any]) -> Dict[str, Any]:
         """Generate specific UI components."""
         if not component_details:
-            raise HTTPException(status_code=400, detail="No component details provided")
+            raise ValidationError("No component details provided")
 
         component_type = component_details.get("type", "unknown")
         framework = component_details.get("framework", "react")
@@ -256,13 +233,7 @@ class FrontendAgent(BaseAgent):
 
     def _load_frontend_template(self, framework: str, project_name: str) -> Dict[str, str]:
         """Load a frontend template set from templates/frontend/<framework>/."""
-        base = Path(__file__).resolve().parents[2] / "templates" / "frontend" / framework
-        files: Dict[str, str] = {}
-        for path in sorted(base.rglob("*")):
-            if path.is_file():
-                rel = path.relative_to(base).as_posix()
-                files[rel] = path.read_text().replace(_TEMPLATE_PN_SENTINEL, project_name)
-        return files
+        return load_template_set("frontend", framework, project_name)
 
     def _get_react_template(self, project_name: str) -> Dict[str, str]:
         """react frontend template (templates/frontend/react/)."""

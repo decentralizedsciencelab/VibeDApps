@@ -70,6 +70,12 @@ class TestCoverageAgent(BaseReviewAgent):
         if context is None:
             context = {}
 
+        # Reset per-review state so one agent instance can review several
+        # targets without coverage numbers bleeding between them
+        self.tested_functions = set()
+        self.all_functions = set()
+        self.test_files = []
+
         # First, collect all functions and test files
         target_path = Path(target)
 
@@ -79,26 +85,28 @@ class TestCoverageAgent(BaseReviewAgent):
 
         result = await super().review(target, context)
 
-        # Add coverage metrics to the report
         if self.all_functions:
             coverage_percentage = (len(self.tested_functions) / len(self.all_functions)) * 100
             result.metrics.code_coverage = coverage_percentage
 
-            # Add overall coverage finding
-            if coverage_percentage < 80:
-                severity = Severity.HIGH if coverage_percentage < 50 else Severity.MEDIUM
-
-                self.add_finding(
-                    severity=severity,
-                    category=Category.TESTING,
-                    title=f"Low test coverage: {coverage_percentage:.1f}%",
-                    description=f"Only {len(self.tested_functions)} of {len(self.all_functions)} functions are tested",
-                    location=CodeLocation(file_path=target),
-                    recommendation="Aim for at least 80% test coverage. Add tests for critical business logic.",
-                    tags=["coverage", "testing", "quality"]
-                )
-
         return result
+
+    async def post_analysis(self, target: str, context: Dict[str, Any]) -> None:
+        """Add the overall coverage finding while the report can still count it."""
+        if not self.all_functions:
+            return
+        coverage_percentage = (len(self.tested_functions) / len(self.all_functions)) * 100
+        if coverage_percentage < 80:
+            severity = Severity.HIGH if coverage_percentage < 50 else Severity.MEDIUM
+            self.add_finding(
+                severity=severity,
+                category=Category.TESTING,
+                title=f"Low test coverage: {coverage_percentage:.1f}%",
+                description=f"Only {len(self.tested_functions)} of {len(self.all_functions)} functions are tested",
+                location=CodeLocation(file_path=target),
+                recommendation="Aim for at least 80% test coverage. Add tests for critical business logic.",
+                tags=["coverage", "testing", "quality"]
+            )
 
     async def _scan_directory(self, dir_path: str) -> None:
         """Scan directory to collect functions and test information."""
@@ -333,7 +341,6 @@ class TestCoverageAgent(BaseReviewAgent):
         if not tree:
             return
 
-        test_class_setups = {}
 
         for node in ast.walk(tree):
             if isinstance(node, ast.ClassDef):

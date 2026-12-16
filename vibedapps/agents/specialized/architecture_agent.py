@@ -60,6 +60,11 @@ class ArchitectureAgent(BaseReviewAgent):
         self.module_imports: Dict[str, Set[str]] = defaultdict(set)
         self.module_dependencies: Dict[str, Set[str]] = defaultdict(set)
 
+    def reset_state(self) -> None:
+        super().reset_state()
+        self.module_imports = defaultdict(set)
+        self.module_dependencies = defaultdict(set)
+
     def _get_category(self) -> Category:
         """Return the primary category for this agent."""
         return Category.ARCHITECTURE

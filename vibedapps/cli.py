@@ -33,31 +33,12 @@ except ImportError:
     RICH_AVAILABLE = False
     console = None
 
+from vibedapps import projects as store
+from vibedapps.options import (
+    BACKENDS, CONTRACT_FEATURES, FRONTENDS, NETWORKS, STRATEGIES, WALLETS, validate_spec,
+)
 from vibedapps.pipeline import DAppGenerator, ProjectSpec
-
-PROJECTS_DIR = Path.home() / ".vibedapps" / "projects"
-
-CONTRACT_FEATURES = {
-    "erc20": ["mintable", "burnable", "pausable", "snapshot", "permit"],
-    "erc721": ["mintable", "burnable", "enumerable", "uri_storage", "royalties"],
-    "erc1155": ["mintable", "burnable", "pausable", "supply_tracking"],
-    "dao": ["voting", "timelock", "treasury", "delegation"],
-    "defi": ["staking", "liquidity_pool", "yield_farming", "flash_loans"],
-    "marketplace": ["auction", "fixed_price", "offers", "royalties"],
-    "custom": [],
-}
-
-BACKENDS = {
-    "express": "javascript",
-    "hardhat": "javascript",
-    "truffle": "javascript",
-    "flask": "python",
-    "fastapi": "python",
-    "django": "python",
-    "minimal": "javascript",
-}
-
-FRONTENDS = ["react", "vue", "nextjs", "html"]
+from vibedapps.projects import PROJECTS_DIR
 
 
 def print_header(text: str):
@@ -131,17 +112,14 @@ def interactive_create_project() -> ProjectSpec:
     frontend_framework = _choose("Frontend framework", FRONTENDS, "react")
     dark_mode = _confirm("Include dark mode?", default=True)
 
-    wallets = [w for w in ("MetaMask", "WalletConnect", "Coinbase Wallet")
-               if _confirm(f"  Include {w} wallet?", default=(w == "MetaMask"))]
+    wallets = [w for w in WALLETS if _confirm(f"  Include {w} wallet?", default=(w == WALLETS[0]))]
     if not wallets:
-        wallets = ["MetaMask"]
+        wallets = [WALLETS[0]]
 
     security_audit = _confirm("Perform security audit?", default=True)
-    network = _choose("Deployment network",
-                      ["ethereum-sepolia", "ethereum", "polygon", "bsc", "arbitrum"],
-                      "ethereum-sepolia")
+    network = _choose("Deployment network", NETWORKS, NETWORKS[0])
 
-    strategy = _choose("Generation strategy", ["auto", "llm_only", "tool_based", "hybrid"], "auto")
+    strategy = _choose("Generation strategy", STRATEGIES, STRATEGIES[0])
 
     return ProjectSpec(
         projectName=project_name,
@@ -162,9 +140,14 @@ def load_project_config(config_file: Path) -> ProjectSpec:
     """Load project configuration from a JSON file."""
     try:
         with open(config_file) as f:
-            return ProjectSpec(**json.load(f))
+            spec = ProjectSpec(**json.load(f))
     except Exception as e:
         print_error(f"Failed to load config file: {e}")
+        sys.exit(1)
+    try:
+        return validate_spec(spec)
+    except ValueError as e:
+        print_error(f"Invalid project spec: {e}")
         sys.exit(1)
 
 
@@ -206,18 +189,12 @@ async def create_project(spec: ProjectSpec, llm_backend: str, llm_model: Optiona
             spec, progress=lambda stage, pct: print(f"  [{pct:3d}%] {stage}")
         )
 
-    project_id = datetime.now().strftime("%Y%m%d_%H%M%S")
-    project_dir = output or (PROJECTS_DIR / project_id)
-    generator.package(result, project_dir, make_zip=make_zip)
-
-    # Metadata enables `list` / `show` / `export`
-    (project_dir / "metadata.json").write_text(json.dumps({
-        "spec": result["spec"],
-        "project_id": result["project_id"],
-        "generation_strategy": result["generation_strategy"],
-        "tools_used": result["tools_used"],
-        "created_at": datetime.now().isoformat(),
-    }, indent=2))
+    project_dir = output or (PROJECTS_DIR / store.new_project_id(PROJECTS_DIR))
+    try:
+        store.save_project(generator, result, project_dir, make_zip=make_zip)
+    except ValueError as e:
+        print_error(str(e))
+        sys.exit(1)
 
     print_success(f"Project generated: {project_dir}")
     print(f"  Strategy: {result['generation_strategy']}")
@@ -232,19 +209,13 @@ async def create_project(spec: ProjectSpec, llm_backend: str, llm_model: Optiona
 
 def list_projects():
     print_header("Generated DApp Projects")
-    if not PROJECTS_DIR.exists() or not any(PROJECTS_DIR.iterdir()):
+    summaries = store.list_projects(PROJECTS_DIR)
+    if not summaries:
         print_warning(f"No projects found in {PROJECTS_DIR}")
         return
 
-    rows = []
-    for project_dir in sorted(PROJECTS_DIR.iterdir()):
-        metadata_file = project_dir / "metadata.json"
-        if project_dir.is_dir() and metadata_file.exists():
-            meta = json.loads(metadata_file.read_text())
-            spec = meta.get("spec", {})
-            created = meta.get("created_at", "unknown")
-            rows.append((project_dir.name, spec.get("projectName", "?"),
-                         spec.get("contractType", "?"), created.split("T")[0]))
+    rows = [(s["id"], s["name"] or "?", s["contractType"] or "?",
+             (s["createdAt"] or "unknown").split("T")[0]) for s in summaries]
 
     if RICH_AVAILABLE:
         table = Table(title="Projects")
@@ -261,13 +232,12 @@ def list_projects():
 
 
 def show_project(project_id: str):
-    project_dir = PROJECTS_DIR / project_id
-    metadata_file = project_dir / "metadata.json"
-    if not metadata_file.exists():
+    meta = store.load_metadata(PROJECTS_DIR, project_id)
+    if meta is None:
         print_error(f"Project not found: {project_id}")
         return
 
-    meta = json.loads(metadata_file.read_text())
+    project_dir = PROJECTS_DIR / project_id
     spec = meta.get("spec", {})
     print_header(f"Project: {spec.get('projectName')}")
     print(f"Description: {spec.get('projectDescription')}")
@@ -283,10 +253,10 @@ def show_project(project_id: str):
 
 
 def export_project(project_id: str, output_dir: Optional[Path]):
-    project_dir = PROJECTS_DIR / project_id
-    if not project_dir.exists():
+    if store.load_metadata(PROJECTS_DIR, project_id) is None:
         print_error(f"Project not found: {project_id}")
         return
+    project_dir = PROJECTS_DIR / project_id
 
     output_dir = Path(output_dir) if output_dir else Path.cwd() / project_id
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -298,6 +268,24 @@ def export_project(project_id: str, output_dir: Optional[Path]):
         else:
             shutil.copytree(item, output_dir / item.name, dirs_exist_ok=True)
     print_success(f"Project exported to: {output_dir}")
+
+
+async def serve(host: str, port: int, llm_backend: str, llm_model: Optional[str]) -> None:
+    """Run the web UI and JSON API until interrupted."""
+    try:
+        import uvicorn
+        from vibedapps.web.server import DEFAULT_STATIC_DIR, create_app
+    except ImportError:
+        print('Web UI dependencies missing. Install them with: pip install "vibedapps[web]"')
+        sys.exit(1)
+
+    generator = DAppGenerator(llm_service=build_llm_service(llm_backend, llm_model))
+    app = create_app(generator, PROJECTS_DIR)
+    print(f"VibeDApps web UI: http://{host}:{port}")
+    if not (DEFAULT_STATIC_DIR / "index.html").is_file():
+        print_warning("UI build not found; API only. Build it with: cd web && npm ci && npm run build")
+    # uvicorn.run() would start a second event loop; we are already inside asyncio.run()
+    await uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="info")).serve()
 
 
 async def run_code_review(path: str, agent_type: str, min_severity: Optional[str],
@@ -398,6 +386,11 @@ async def async_main():
     review_parser.add_argument("--output", "-o", type=Path, help="Save JSON report")
     _add_llm_args(review_parser)
 
+    serve_parser = subparsers.add_parser("serve", help="Start the local web UI and JSON API")
+    serve_parser.add_argument("--host", default="127.0.0.1")
+    serve_parser.add_argument("--port", type=int, default=8000)
+    _add_llm_args(serve_parser)
+
     args = parser.parse_args()
 
     if args.command == "create":
@@ -417,6 +410,8 @@ async def async_main():
     elif args.command == "review":
         await run_code_review(args.path, args.agent, args.severity, args.output,
                               args.llm, args.model)
+    elif args.command == "serve":
+        await serve(args.host, args.port, args.llm, args.model)
     else:
         parser.print_help()
 

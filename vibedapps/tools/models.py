@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 @dataclass
 class ToolExecutionResult:
     """Result of executing an external tool command."""
-    
+
     command: str
     exit_code: int
     stdout: str
@@ -19,7 +19,7 @@ class ToolExecutionResult:
     success: bool
     error_message: Optional[str] = None
     timestamp: datetime = field(default_factory=datetime.now)
-    
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for serialization."""
         return {
@@ -32,12 +32,12 @@ class ToolExecutionResult:
             "error_message": self.error_message,
             "timestamp": self.timestamp.isoformat(),
         }
-    
+
     @property
     def is_success(self) -> bool:
         """Check if execution was successful."""
         return self.success and self.exit_code == 0
-    
+
     @property
     def output(self) -> str:
         """Get combined output (stdout + stderr)."""
@@ -47,7 +47,7 @@ class ToolExecutionResult:
 @dataclass
 class ToolInfo:
     """Information about an available development tool."""
-    
+
     name: str
     version: Optional[str]
     capabilities: List[str]
@@ -55,7 +55,7 @@ class ToolInfo:
     is_available: bool
     adapter: Optional[Any] = None  # ToolAdapter instance
     metadata: Dict[str, Any] = field(default_factory=dict)
-    
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for serialization."""
         return {
@@ -66,11 +66,11 @@ class ToolInfo:
             "is_available": self.is_available,
             "metadata": self.metadata,
         }
-    
+
     def has_capability(self, capability: str) -> bool:
         """Check if tool has a specific capability."""
         return capability in self.capabilities
-    
+
     def validate(self) -> bool:
         """Validate tool information."""
         if not self.name or not self.cli_command:
@@ -83,7 +83,7 @@ class ToolInfo:
 @dataclass
 class GenerationResult:
     """Result of a DApp generation process."""
-    
+
     success: bool
     files_generated: List[str]
     errors: List[str]
@@ -94,7 +94,7 @@ class GenerationResult:
     generation_time: float  # seconds
     timestamp: datetime = field(default_factory=datetime.now)
     metadata: Dict[str, Any] = field(default_factory=dict)
-    
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for serialization."""
         return {
@@ -109,17 +109,17 @@ class GenerationResult:
             "timestamp": self.timestamp.isoformat(),
             "metadata": self.metadata,
         }
-    
+
     @property
     def total_files(self) -> int:
         """Get total number of files generated."""
         return len(self.files_generated)
-    
+
     @property
     def has_errors(self) -> bool:
         """Check if there were any errors."""
         return len(self.errors) > 0
-    
+
     @property
     def tool_execution_count(self) -> int:
         """Get number of tool executions."""

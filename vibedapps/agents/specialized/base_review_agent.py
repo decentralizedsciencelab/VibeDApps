@@ -9,7 +9,7 @@ import ast
 import re
 import uuid
 from abc import abstractmethod
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -71,8 +71,8 @@ class BaseReviewAgent(BaseAgent):
         if context is None:
             context = {}
 
-        start_time = datetime.utcnow()
-        self.findings = []
+        start_time = datetime.now(timezone.utc)
+        self.reset_state()
 
         # Determine if target is file or directory
         target_path = Path(target)
@@ -83,8 +83,13 @@ class BaseReviewAgent(BaseAgent):
         else:
             raise FileNotFoundError(f"Target not found: {target}")
 
+        # Hook for subclasses to add cross-file findings (e.g. overall test
+        # coverage) before the summary is computed; findings added after the
+        # report exists would not be counted.
+        await self.post_analysis(target, context)
+
         # Calculate metrics
-        end_time = datetime.utcnow()
+        end_time = datetime.now(timezone.utc)
         duration = (end_time - start_time).total_seconds()
 
         # Create summary
@@ -153,6 +158,21 @@ class BaseReviewAgent(BaseAgent):
                 continue
 
             await self._review_file(str(file_path), context)
+
+    def reset_state(self) -> None:
+        """
+        Reset per-review state. Subclasses that accumulate state across files
+        (endpoint lists, import graphs, ...) should extend this, so one agent
+        instance can review several targets without cross-contamination.
+        """
+        self.findings = []
+
+    async def post_analysis(self, target: str, context: Dict[str, Any]) -> None:
+        """
+        Hook that runs after all files are analyzed but before the report is
+        built. Subclasses can add cross-file findings here via add_finding().
+        """
+        return None
 
     @abstractmethod
     async def static_analysis(self, file_path: str, code: str, context: Dict[str, Any]) -> None:

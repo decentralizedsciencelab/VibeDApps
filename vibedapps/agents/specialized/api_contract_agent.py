@@ -57,6 +57,10 @@ class APIContractAgent(BaseReviewAgent):
         # Track API endpoints
         self.endpoints: Dict[str, Dict[str, Any]] = {}
 
+    def reset_state(self) -> None:
+        super().reset_state()
+        self.endpoints = {}
+
     def _get_category(self) -> Category:
         """Return the primary category for this agent."""
         return Category.API_DESIGN
@@ -143,7 +147,7 @@ class APIContractAgent(BaseReviewAgent):
             )
 
         # Check for non-plural resource names
-        for endpoint_key, endpoint in self.endpoints.items():
+        for _endpoint_key, endpoint in self.endpoints.items():
             path_parts = endpoint['path'].strip('/').split('/')
 
             # Look for resource names (non-parameter parts)
@@ -167,7 +171,7 @@ class APIContractAgent(BaseReviewAgent):
         """Check HTTP method usage."""
 
         # Check for improper method usage
-        for endpoint_key, endpoint in self.endpoints.items():
+        for _endpoint_key, endpoint in self.endpoints.items():
             method = endpoint['method']
             path = endpoint['path']
 
@@ -252,7 +256,7 @@ class APIContractAgent(BaseReviewAgent):
     async def _check_request_validation(self, file_path: str, code: str) -> None:
         """Check for request validation."""
 
-        for endpoint_key, endpoint in self.endpoints.items():
+        for _endpoint_key, endpoint in self.endpoints.items():
             if endpoint['method'] in ['POST', 'PUT', 'PATCH']:
                 line_num = endpoint['line']
                 lines = code.split('\n')
@@ -278,7 +282,7 @@ class APIContractAgent(BaseReviewAgent):
     async def _check_response_models(self, file_path: str, code: str) -> None:
         """Check for response models."""
 
-        for endpoint_key, endpoint in self.endpoints.items():
+        for _endpoint_key, endpoint in self.endpoints.items():
             line_num = endpoint['line']
             lines = code.split('\n')
 
@@ -351,7 +355,7 @@ class APIContractAgent(BaseReviewAgent):
         # Check for actions in URLs (should use HTTP methods instead)
         action_verbs = ['create', 'update', 'delete', 'add', 'remove', 'get', 'set', 'fetch']
 
-        for endpoint_key, endpoint in self.endpoints.items():
+        for _endpoint_key, endpoint in self.endpoints.items():
             path = endpoint['path'].lower()
 
             for verb in action_verbs:
@@ -368,7 +372,7 @@ class APIContractAgent(BaseReviewAgent):
                     break
 
         # Check for deeply nested paths
-        for endpoint_key, endpoint in self.endpoints.items():
+        for _endpoint_key, endpoint in self.endpoints.items():
             depth = endpoint['path'].count('/')
 
             if depth > 4:  # e.g., /api/v1/users/{id}/posts/{post_id}/comments

@@ -8,6 +8,7 @@ integration, and finally packaging to a directory on disk. Each stage
 writes into a shared context so the next ones can build on it.
 """
 
+import json
 import shutil
 import uuid
 from pathlib import Path
@@ -26,11 +27,11 @@ from vibedapps.memory.memory_store import InMemoryStore
 from vibedapps.orchestration.generation_context import (
     BackendArtifact,
     ContractArtifact,
-    DAppGenerationContext,
     FrontendArtifact,
     TestArtifact,
     create_context_from_specs,
 )
+from vibedapps.tools.adapters.hardhat import solidity_config_js
 from vibedapps.tools.executor import ToolExecutor
 from vibedapps.tools.registry import ToolRegistry
 
@@ -76,6 +77,42 @@ def _placeholder_abi() -> List[Dict[str, Any]]:
     ]
 
 
+def _render_audit_report(audit: Dict[str, Any]) -> str:
+    """Markdown for audit/security_report.md from what SmartContractAuditAgent returns."""
+    lines = ["# Security Audit Report", "", f"## Risk Level: {audit.get('risk_level', 'Unknown')}", ""]
+    summary = (audit.get("summary") or "").strip()
+    if summary:
+        lines += ["## Summary", "", summary, ""]
+    lines += ["## Vulnerabilities", ""]
+    vulnerabilities = audit.get("vulnerabilities") or []
+    if not vulnerabilities:
+        lines += ["No vulnerabilities were identified.", ""]
+    for vuln in vulnerabilities:
+        lines += [f"### {vuln.get('title', 'Issue')}", "", f"- Severity: {vuln.get('severity', 'Unknown')}"]
+        if vuln.get("location"):
+            lines.append(f"- Location: {vuln['location']}")
+        if vuln.get("description"):
+            lines += ["", vuln["description"]]
+        if vuln.get("recommendation"):
+            lines += ["", f"**Recommendation:** {vuln['recommendation']}"]
+        lines.append("")
+    for heading, key in (("Recommendations", "recommendations"), ("Gas Optimizations", "gas_optimizations")):
+        items = audit.get(key) or []
+        if not items:
+            continue
+        lines += [f"## {heading}", ""]
+        for item in items:
+            if isinstance(item, dict):
+                text = item.get("title", "")
+                if item.get("description"):
+                    text = f"{text}: {item['description']}" if text else item["description"]
+            else:
+                text = str(item)
+            lines.append(f"- {text}")
+        lines.append("")
+    return "\n".join(lines)
+
+
 def _safe_project_path(base_dir: Path, file_name: str) -> Optional[Path]:
     """Resolve file_name under base_dir, rejecting any path that escapes it.
 
@@ -87,6 +124,23 @@ def _safe_project_path(base_dir: Path, file_name: str) -> Optional[Path]:
     if base_resolved == candidate or base_resolved in candidate.parents:
         return candidate
     return None
+
+
+def _is_previous_generation(project_dir: Path) -> bool:
+    """True when project_dir holds a metadata.json written by save_project.
+
+    metadata.json is a common file name in unrelated projects, so its mere
+    presence is not enough: the file must parse as an object carrying the
+    keys save_project writes.
+    """
+    metadata_file = project_dir / "metadata.json"
+    if not metadata_file.is_file():
+        return False
+    try:
+        meta = json.loads(metadata_file.read_text())
+    except (ValueError, OSError):
+        return False
+    return isinstance(meta, dict) and "project_id" in meta and "spec" in meta
 
 
 class DAppGenerator:
@@ -329,10 +383,29 @@ class DAppGenerator:
         output_dir: Path,
         make_zip: bool = False,
     ) -> Path:
-        """Write the generated project to output_dir and return its path."""
-        project_dir = Path(output_dir)
+        """Write the generated project to output_dir and return its path.
+
+        An existing output directory is replaced only when it is empty or
+        clearly holds a previous generation (its metadata.json carries the
+        keys save_project writes). Anything else is refused rather than
+        deleted, so a stray --output . can never wipe a working directory.
+        """
+        project_dir = Path(output_dir).resolve()
         if project_dir.exists():
-            shutil.rmtree(project_dir)
+            if not project_dir.is_dir():
+                raise ValueError(
+                    f"Output path {project_dir} exists and is not a directory."
+                )
+            is_empty = not any(project_dir.iterdir())
+            is_previous_generation = _is_previous_generation(project_dir)
+            if not (is_empty or is_previous_generation):
+                raise ValueError(
+                    f"Output directory {project_dir} exists and does not look like "
+                    "a previously generated project; refusing to overwrite it. "
+                    "Choose an empty or new directory."
+                )
+            if not is_empty:
+                shutil.rmtree(project_dir)
         project_dir.mkdir(parents=True, exist_ok=True)
         for sub in ("contracts", "backend", "frontend", "test", "audit"):
             (project_dir / sub).mkdir(exist_ok=True)
@@ -368,19 +441,7 @@ class DAppGenerator:
 
         audit_data = files.get("audit")
         if audit_data:
-            report_lines = [
-                "# Security Audit Report\n",
-                f"## Risk Level: {audit_data.get('risk_level', 'Unknown')}\n",
-                "## Findings:\n",
-            ]
-            for finding in audit_data.get("findings", []):
-                report_lines += [
-                    f"### {finding.get('title', 'Issue')}",
-                    f"Severity: {finding.get('severity', 'Unknown')}",
-                    f"Description: {finding.get('description', '')}\n",
-                    f"Recommendation: {finding.get('recommendation', '')}\n",
-                ]
-            (project_dir / "audit" / "security_report.md").write_text("\n".join(report_lines))
+            (project_dir / "audit" / "security_report.md").write_text(_render_audit_report(audit_data))
 
         # The integration-generated package.json wires `npm test` to
         # `npx hardhat test`; ship a Hardhat config so that works as-is.
@@ -388,7 +449,7 @@ class DAppGenerator:
             (project_dir / "hardhat.config.js").write_text(
                 'require("@nomicfoundation/hardhat-toolbox");\n\n'
                 "/** @type import('hardhat/config').HardhatUserConfig */\n"
-                'module.exports = {\n  solidity: "0.8.20",\n};\n'
+                f"module.exports = {{\n  solidity: {solidity_config_js()},\n}};\n"
             )
 
         readme = project_dir / "README.md"

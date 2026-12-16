@@ -1,5 +1,5 @@
 from rest_framework import viewsets, status
-from rest_framework.decorators import api_view, action
+from rest_framework.decorators import api_view
 from rest_framework.response import Response
 from django.conf import settings
 import json
@@ -42,7 +42,7 @@ def read_contract(request, method):
         args = []
         if 'args' in request.query_params:
             args = json.loads(request.query_params.get('args'))
-        
+
         # Call contract method
         result = w3_client.read_contract(method, args)
         return Response({'result': result})
@@ -57,10 +57,10 @@ def write_contract(request, method):
     try:
         # Get arguments from request data
         args = request.data.get('args', [])
-        
+
         # Call contract method
         tx_receipt = w3_client.write_contract(method, args)
-        
+
         # Save transaction to database
         tx_hash = tx_receipt['transactionHash'].hex()
         tx = Transaction(
@@ -73,7 +73,7 @@ def write_contract(request, method):
             gas_used=tx_receipt['gasUsed']
         )
         tx.save()
-        
+
         serializer = TransactionSerializer(tx)
         return Response(serializer.data)
     except ValueError as e:
@@ -91,7 +91,7 @@ def get_events(request, event_name):
         filters = {}
         if 'filters' in request.query_params:
             filters = json.loads(request.query_params.get('filters'))
-        
+
         # Get events
         events = w3_client.get_events(event_name, from_block, to_block, filters)
         return Response({'events': events})
@@ -125,7 +125,7 @@ def get_block_info(request, block_number):
         # Convert to int if not 'latest'
         if block_number != 'latest':
             block_number = int(block_number)
-        
+
         block_info = w3_client.get_block_info(block_number)
         return Response(block_info)
     except ValueError as e:

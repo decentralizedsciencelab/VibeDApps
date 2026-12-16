@@ -12,9 +12,9 @@ class Transaction(models.Model):
     to_address = models.CharField(max_length=42)
     value = models.CharField(max_length=100, default='0')
     gas_used = models.PositiveIntegerField()
-    
+
     class Meta:
         ordering = ['-timestamp']
-    
+
     def __str__(self):
         return self.tx_hash
